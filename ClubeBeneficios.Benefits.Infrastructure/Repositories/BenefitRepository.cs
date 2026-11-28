@@ -1,5 +1,6 @@
 ﻿using System.Data;
 using System.Text;
+using ClubeBeneficios.Benefits.Domain.Dtos.BenefitOffers;
 using ClubeBeneficios.Benefits.Domain.Dtos.Benefits;
 using ClubeBeneficios.Benefits.Domain.Dtos.Common;
 using ClubeBeneficios.Benefits.Domain.Dtos.Lookups;
@@ -299,88 +300,45 @@ public class BenefitRepository : IBenefitRepository
         };
     }
 
-    public async Task<BenefitOfferDetailsDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<BenefitOfferDetailsDto?> GetByIdAsync(
+        Guid id,
+        CancellationToken cancellationToken = default)
     {
-        const string sql = @"
-                            SELECT TOP (1)
-                                b.id AS Id,
-                                b.partner_id AS PartnerId,
-                                p.trade_name AS PartnerName,
-                                b.title AS Title,
-                                b.benefit_type AS BenefitType,
-                                b.direction AS Direction,
-                                b.status AS Status,
-                                b.target_actor_type AS TargetActorType,
-                                b.short_description AS ShortDescription,
-                                b.full_description AS FullDescription,
-                                b.internal_notes AS InternalNotes,
-                                b.eligibility_type AS EligibilityType,
-                                CASE
-                                    WHEN b.eligibility_type = 'open' THEN 'Elegibilidade aberta'
-                                    WHEN b.eligibility_type = 'level' THEN 'Elegibilidade por nÃ­vel'
-                                    WHEN b.eligibility_type = 'behavior' THEN 'Elegibilidade por comportamento'
-                                    WHEN b.eligibility_type = 'code' THEN 'Elegibilidade por cÃ³digo'
-                                    WHEN b.eligibility_type = 'hybrid' THEN 'Elegibilidade hÃ­brida'
-                                    ELSE b.eligibility_type
-                                END AS EligibilitySummary,
-                                b.usage_scope AS UsageScope,
-                                b.recurrence_type AS RecurrenceType,
-                                b.recurrence_value AS RecurrenceLimit,
-                                b.recurrence_period AS RecurrencePeriod,
-                                b.starts_at AS ValidFrom,
-                                b.ends_at AS ValidUntil,
-                                b.auto_activate_when_approved AS AutoActivateWhenApproved,
-                                b.requires_manual_release AS RequiresManualRelease,
-                                b.highlight_in_showcase AS HighlightInShowcase,
-                                b.stacking_rule AS StackingRule,
-                                b.created_at AS CreatedAt,
-                                b.updated_at AS UpdatedAt
-                            FROM dbo.benefits b
-                            LEFT JOIN dbo.partners p ON p.id = b.partner_id
-                            WHERE b.id = @Id;
-
-                            SELECT
-                                level_type AS LevelType,
-                                level_code AS LevelCode
-                            FROM dbo.benefit_level_scopes
-                            WHERE benefit_id = @Id
-                            ORDER BY created_at DESC;
-
-                            SELECT TOP (1)
-                                min_frequency_enabled AS MinFrequencyEnabled,
-                                min_frequency_value AS MinFrequencyValue,
-                                frequency_window_months AS FrequencyWindowMonths,
-                                min_ticket_enabled AS MinTicketEnabled,
-                                min_ticket_value AS MinTicketValue,
-                                ticket_window_months AS TicketWindowMonths,
-                                first_use_only AS FirstUseOnly,
-                                requires_matilha_approval AS RequiresMatilhaApproval,
-                                custom_rule_text AS CustomRuleText
-                            FROM dbo.benefit_behavior_rules
-                            WHERE benefit_id = @Id
-                            ORDER BY created_at DESC;
-
-                            SELECT TOP (1)
-                                requires_access_code AS RequiresAccessCode,
-                                allow_any_active_partner_code AS AllowAnyActivePartnerCode,
-                                specific_access_code_id AS SpecificAccessCodeId,
-                                code_validation_mode AS CodeValidationMode
-                            FROM dbo.benefit_code_rules
-                            WHERE benefit_id = @Id
-                            ORDER BY created_at DESC;";
-
         using var connection = await OpenConnectionAsync(cancellationToken);
-        using var multi = await connection.QueryMultipleAsync(new CommandDefinition(sql, new { Id = id }, cancellationToken: cancellationToken));
+
+        var parameters = new DynamicParameters();
+        parameters.Add("Id", id, DbType.Guid);
+
+        using var multi = await connection.QueryMultipleAsync(
+            new CommandDefinition(
+                "dbo.usp_benefits_get_by_id",
+                parameters,
+                commandType: CommandType.StoredProcedure,
+                cancellationToken: cancellationToken
+            )
+        );
 
         var dto = await multi.ReadFirstOrDefaultAsync<BenefitOfferDetailsDto>();
+
         if (dto is null)
             return null;
 
-        dto.LevelScopes = (await multi.ReadAsync<BenefitOfferLevelScopeDto>()).ToList();
-        dto.BehaviorRules = await multi.ReadFirstOrDefaultAsync<BenefitOfferBehaviorRulesDto>();
-        dto.CodeRules = await multi.ReadFirstOrDefaultAsync<BenefitOfferCodeRulesDto>();
+        dto.LevelScopes = (
+            await multi.ReadAsync<BenefitOfferLevelScopeDto>()
+        ).ToList();
+
+        dto.BehaviorRules =
+            await multi.ReadFirstOrDefaultAsync<BenefitOfferBehaviorRulesDto>();
+
+        dto.CodeRules =
+            await multi.ReadFirstOrDefaultAsync<BenefitOfferCodeRulesDto>();
+
+        dto.LastReview =
+            await multi.ReadFirstOrDefaultAsync<BenefitOfferReviewDto>();
+
         return dto;
     }
+
 
     public async Task<Guid> CreateAsync(CreateBenefitOfferRequest request, CancellationToken cancellationToken = default)
     {
@@ -655,6 +613,7 @@ public class BenefitRepository : IBenefitRepository
         return connection;
     }
 
+
     private static string NormalizeReviewStatus(string? value)
     {
         var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
@@ -667,19 +626,23 @@ public class BenefitRepository : IBenefitRepository
             "rejected" => "rejected",
             "reprovado" => "rejected",
 
-            "under_review" => "under_review",
-            "changes_requested" => "under_review",
-            "adjustments_requested" => "under_review",
-            "ajustes_solicitados" => "under_review",
-            "ajuste_solicitado" => "under_review",
-            "solicitar_ajuste" => "under_review",
+            "under_review" => "changes_requested",
+            "changes_requested" => "changes_requested",
+            "adjustments_requested" => "changes_requested",
+            "ajustes_solicitados" => "changes_requested",
+            "ajuste_solicitado" => "changes_requested",
+            "solicitar_ajuste" => "changes_requested",
 
-            "pending_review" => "pending_review",
-            "pendente" => "pending_review",
+            "pending_review" => "pending",
+            "pending" => "pending",
+            "pendente" => "pending",
 
-            _ => throw new InvalidOperationException($"ReviewStatus inválido: '{value}'.")
+            _ => throw new InvalidOperationException(
+                $"ReviewStatus inválido: '{value}'."
+            )
         };
     }
+
 
     private static string? GetStringValue(object source, string propertyName)
         => source.GetType().GetProperty(propertyName)?.GetValue(source)?.ToString();

@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using ClubeBeneficios.Benefits.Domain.Dtos.BenefitOffers;
+using System.Linq;
 
 namespace ClubeBeneficios.Benefits.Domain.Dtos.Benefits;
 
@@ -36,6 +37,7 @@ public class BenefitOfferDetailsDto
 
     public BenefitOfferBehaviorRulesDto? BehaviorRules { get; set; }
     public BenefitOfferCodeRulesDto? CodeRules { get; set; }
+    public BenefitOfferReviewDto? LastReview { get; set; }
 
     public string? RecurrenceType { get; set; }
     public int? RecurrenceLimit { get; set; }
